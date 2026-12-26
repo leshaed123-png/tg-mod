@@ -9,7 +9,9 @@ SRC="$HOME/tg-mod-build/Telegram-iOS"
 if ! xcrun metal --version >/dev/null 2>&1; then
   echo "Metal Toolchain is missing, downloading it now..."
   xcodebuild -downloadComponent MetalToolchain
-  if ! xcrun metal --version >/dev/null 2>&1; then
+  xcrun --kill-cache
+  if ! xcrun metal --version; then
+    xcodebuild -showComponent MetalToolchain || true
     echo "Metal Toolchain still does not work. Send the output above." >&2
     exit 1
   fi
