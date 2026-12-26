@@ -5,9 +5,41 @@ set -euo pipefail
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
 SRC="$HOME/tg-mod-build/Telegram-iOS"
 
-read -r -p "TG_API_ID: " TG_API_ID
-read -r -s -p "TG_API_HASH (hidden while typing): " TG_API_HASH
-echo
+# Metal shaders need a separate Xcode component. Check before anything slow starts.
+if ! xcrun metal --version >/dev/null 2>&1; then
+  echo "Metal Toolchain is missing, downloading it now..."
+  xcodebuild -downloadComponent MetalToolchain
+  if ! xcrun metal --version >/dev/null 2>&1; then
+    echo "Metal Toolchain still does not work. Send the output above." >&2
+    exit 1
+  fi
+fi
+echo "Metal Toolchain: OK"
+
+# Keys are kept on this Mac only, outside the repository.
+KEYS="$HOME/tg-mod-build/keys"
+TG_API_ID=""
+TG_API_HASH=""
+if [ -f "$KEYS" ]; then
+  { read -r TG_API_ID; read -r TG_API_HASH; } < "$KEYS"
+  echo "Saved api_id: $TG_API_ID"
+  echo "Saved api_hash: $TG_API_HASH"
+  read -r -p "Use these keys? Enter = yes, n = type new ones: " answer
+  if [ "$answer" = "n" ]; then
+    TG_API_ID=""
+    TG_API_HASH=""
+  fi
+fi
+while ! [[ "$TG_API_ID" =~ ^[0-9]+$ ]]; do
+  read -r -p "api_id (digits only): " TG_API_ID
+  TG_API_ID="${TG_API_ID//[[:space:]]/}"
+done
+while ! [[ "$TG_API_HASH" =~ ^[0-9a-f]{32}$ ]]; do
+  read -r -p "api_hash (32 characters, 0-9 and a-f): " TG_API_HASH
+  TG_API_HASH="${TG_API_HASH//[[:space:]]/}"
+done
+mkdir -p "$HOME/tg-mod-build"
+(umask 077; printf '%s\n%s\n' "$TG_API_ID" "$TG_API_HASH" > "$KEYS")
 export TG_API_ID TG_API_HASH
 
 # Remember the keychain list so it is put back exactly as it was.
