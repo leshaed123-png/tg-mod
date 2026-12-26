@@ -62,6 +62,7 @@ jobs:
           cd /Users/Shared/telegram-ios
           df -h .
           python3 build-system/Make/ImportCertificates.py --path build-system/fake-codesigning/certs
+          python3 "$GITHUB_WORKSPACE/tools/renew_profiles.py" build-system/fake-codesigning
           python3 -u build-system/Make/Make.py \
             --bazelUserRoot="/private/var/tmp/_bazel_containerhost" \
             build \
