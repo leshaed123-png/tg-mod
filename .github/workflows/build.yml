@@ -1,0 +1,84 @@
+name: Build mod IPA
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: xcode-27
+    timeout-minutes: 360
+    env:
+      TG_API_ID: ${{ secrets.TG_API_ID }}
+      TG_API_HASH: ${{ secrets.TG_API_HASH }}
+
+    steps:
+      - name: Checkout this repo (mod files)
+        uses: actions/checkout@v4
+
+      - name: Check secrets
+        run: |
+          if [ -z "$TG_API_ID" ] || [ -z "$TG_API_HASH" ]; then
+            echo "::error::Add secrets TG_API_ID and TG_API_HASH (values from my.telegram.org)"
+            exit 1
+          fi
+
+      - name: Download Telegram-iOS 13.5 with submodules
+        run: |
+          sudo mkdir -p /Users/Shared/telegram-ios
+          sudo chown "$(whoami)" /Users/Shared/telegram-ios
+          git clone --depth 1 --branch release-13.5 --recurse-submodules --shallow-submodules -j8 \
+            https://github.com/TelegramMessenger/Telegram-iOS.git /Users/Shared/telegram-ios
+
+      - name: Apply mod patches (if any)
+        run: |
+          shopt -s nullglob
+          for p in "$GITHUB_WORKSPACE"/mod/*.patch; do
+            echo "Applying $p"
+            git -C /Users/Shared/telegram-ios apply --whitespace=nowarn "$p"
+          done
+
+      - name: Select Xcode
+        run: |
+          cd /Users/Shared/telegram-ios
+          V=$(python3 -c 'import json;print(json.load(open("versions.json"))["xcode"])')
+          sudo xcode-select -s "/Applications/Xcode_$V.app/Contents/Developer"
+          xcodebuild -version
+
+      - name: Write build configuration
+        run: |
+          cd /Users/Shared/telegram-ios
+          python3 - <<'PY'
+          import json, os
+          path = "build-system/appstore-configuration.json"
+          cfg = json.load(open(path))
+          cfg["api_id"] = os.environ["TG_API_ID"].strip()
+          cfg["api_hash"] = os.environ["TG_API_HASH"].strip()
+          cfg["premium_iap_product_id"] = ""
+          json.dump(cfg, open("build-system/mod-configuration.json", "w"), indent=2)
+          PY
+
+      - name: Build
+        run: |
+          cd /Users/Shared/telegram-ios
+          df -h .
+          python3 build-system/Make/ImportCertificates.py --path build-system/fake-codesigning/certs
+          python3 -u build-system/Make/Make.py \
+            --bazelUserRoot="/private/var/tmp/_bazel_containerhost" \
+            build \
+            --configurationPath=build-system/mod-configuration.json \
+            --codesigningInformationPath=build-system/fake-codesigning \
+            --configuration=release_arm64 \
+            --buildNumber=100001
+
+      - name: Collect IPA
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/artifacts"
+          cd /Users/Shared/telegram-ios
+          cp bazel-out/applebin_ios-ios_arm*-opt-ST-*/bin/Telegram/Telegram.ipa "$GITHUB_WORKSPACE/artifacts/"
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: mod-ipa
+          path: artifacts/Telegram.ipa
+          if-no-files-found: error

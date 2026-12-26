@@ -1,0 +1,753 @@
+diff --git a/submodules/TelegramCore/Sources/Network/Network.swift b/submodules/TelegramCore/Sources/Network/Network.swift
+index 1072269c..ad2eb984 100644
+--- a/submodules/TelegramCore/Sources/Network/Network.swift
++++ b/submodules/TelegramCore/Sources/Network/Network.swift
+@@ -1511,6 +1511,9 @@ public final class Network: NSObject {
+     /// `started` is called once with the request's id, when the request is handed to the gate. `asLaunchLead`: the
+     /// request is the launch lead if it is the first to ask (it takes `launchLeadAvailable` at its start).
+     func request<T>(_ data: (FunctionDescription, Buffer, DeserializeFunctionResponse<T>), tag: NetworkRequestDependencyTag? = nil, automaticFloodWait: Bool = true, failOnServerErrors: Bool = false, onFloodWaitError: ((String) -> Void)? = nil, asLaunchLead: Bool = false, started: ((NetworkRequestId) -> Void)? = nil) -> Signal<T, MTRpcError> {
++        if modGhostBlocks(data.0.name) {
++            return .fail(MTRpcError(errorCode: 400, errorDescription: "MOD_GHOST"))
++        }
+         let requestService = self.requestService
+         let requestGate = self.requestGate
+         let launchLeadAvailable = self.launchLeadAvailable
+@@ -1951,3 +1954,21 @@ extension Network {
+         )
+     }
+ }
++
++/// Mod: requests that are not sent while the matching ghost switch is on.
++private func modGhostBlocks(_ name: String) -> Bool {
++    let key: String
++    switch name {
++    case "messages.readHistory", "channels.readHistory", "messages.readDiscussion", "messages.readMessageContents", "channels.readMessageContents", "messages.readEncryptedHistory":
++        key = "mod.ghost.read"
++    case "account.updateStatus":
++        key = "mod.ghost.online"
++    case "messages.setTyping", "messages.setEncryptedTyping":
++        key = "mod.ghost.typing"
++    case "stories.readStories", "stories.incrementStoryViews":
++        key = "mod.ghost.stories"
++    default:
++        return false
++    }
++    return UserDefaults.standard.bool(forKey: key)
++}
+diff --git a/submodules/TelegramUI/Sources/AppDelegate.swift b/submodules/TelegramUI/Sources/AppDelegate.swift
+index 6444271d..90ac9101 100644
+--- a/submodules/TelegramUI/Sources/AppDelegate.swift
++++ b/submodules/TelegramUI/Sources/AppDelegate.swift
+@@ -1910,6 +1910,9 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
+ 
+         self.mainWindow?.updateDeviceMetrics()
+         self.window?.makeKeyAndVisible()
++        if let window = self.window {
++            ModMenu.shared.install(in: window)
++        }
+ 
+         for context in connectionOptions.urlContexts {
+             let url = context.url
+diff --git a/submodules/TelegramUI/Sources/ModMenu.swift b/submodules/TelegramUI/Sources/ModMenu.swift
+new file mode 100644
+index 00000000..2088d86d
+--- /dev/null
++++ b/submodules/TelegramUI/Sources/ModMenu.swift
+@@ -0,0 +1,492 @@
++import Foundation
++import UIKit
++import PhotosUI
++import UniformTypeIdentifiers
++
++@MainActor
++public final class ModMenu: NSObject, UIGestureRecognizerDelegate {
++    public static let shared = ModMenu()
++
++    private weak var window: UIWindow?
++    private var panel: ModPanelView?
++
++    public func install(in window: UIWindow) {
++        if self.window === window {
++            return
++        }
++        self.window = window
++
++        let edge = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(self.edgePan(_:)))
++        edge.edges = .right
++        edge.delegate = self
++        window.addGestureRecognizer(edge)
++
++        let tap = UITapGestureRecognizer(target: self, action: #selector(self.threeFingerTap))
++        tap.numberOfTouchesRequired = 3
++        tap.delegate = self
++        window.addGestureRecognizer(tap)
++
++        NotificationCenter.default.addObserver(self, selector: #selector(self.coverScreen), name: UIApplication.willResignActiveNotification, object: nil)
++        NotificationCenter.default.addObserver(self, selector: #selector(self.uncoverScreen), name: UIApplication.didBecomeActiveNotification, object: nil)
++    }
++
++    public func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
++        return true
++    }
++
++    @objc private func edgePan(_ recognizer: UIScreenEdgePanGestureRecognizer) {
++        if recognizer.state == .began {
++            self.open()
++        }
++    }
++
++    @objc private func threeFingerTap() {
++        self.open()
++    }
++
++    private var cover: UIView?
++
++    @objc private func coverScreen() {
++        guard UserDefaults.standard.bool(forKey: "mod.privacy.blur"), let window = self.window, self.cover == nil else {
++            return
++        }
++        let cover = UIVisualEffectView(effect: UIBlurEffect(style: .systemThickMaterial))
++        cover.frame = window.bounds
++        cover.autoresizingMask = [.flexibleWidth, .flexibleHeight]
++        window.addSubview(cover)
++        self.cover = cover
++    }
++
++    @objc private func uncoverScreen() {
++        self.cover?.removeFromSuperview()
++        self.cover = nil
++    }
++
++    private func open() {
++        guard let window = self.window, self.panel == nil else {
++            return
++        }
++        window.endEditing(true)
++        let panel = ModPanelView(frame: window.bounds)
++        panel.autoresizingMask = [.flexibleWidth, .flexibleHeight]
++        panel.onClose = { [weak self] completion in
++            self?.close(completion: completion)
++        }
++        window.addSubview(panel)
++        self.panel = panel
++        panel.animateIn()
++    }
++
++    private func close(completion: (() -> Void)?) {
++        guard let panel = self.panel else {
++            return
++        }
++        panel.animateOut { [weak self] in
++            panel.removeFromSuperview()
++            self?.panel = nil
++            completion?()
++        }
++    }
++
++    var topController: UIViewController? {
++        var controller = self.window?.rootViewController
++        while let presented = controller?.presentedViewController {
++            controller = presented
++        }
++        return controller
++    }
++}
++
++@MainActor
++private final class ModPanelView: UIView {
++    var onClose: (((() -> Void)?) -> Void)?
++
++    private let dim = UIControl()
++    private let card = UIVisualEffectView(effect: UIBlurEffect(style: .systemChromeMaterialDark))
++    private let scroll = UIScrollView()
++    private let stack = UIStackView()
++
++    private let colors: [UIColor] = [.systemPurple, .systemBlue, .systemPink, .systemGreen]
++    private let items: [(String, String, Int)] = [
++        ("🐉", "Дракон", 500), ("💎", "Кристалл", 300), ("🚀", "Ракета", 200), ("👑", "Корона", 400),
++        ("🦊", "Лис", 150), ("🌌", "Галактика", 600), ("🎩", "Цилиндр", 100), ("🔥", "Пламя", 250)
++    ]
++
++    private var accent: UIColor {
++        let index = UserDefaults.standard.integer(forKey: "mod.accent")
++        return self.colors[max(0, min(index, self.colors.count - 1))]
++    }
++
++    override init(frame: CGRect) {
++        super.init(frame: frame)
++
++        self.dim.backgroundColor = UIColor.black.withAlphaComponent(0.45)
++        self.dim.addTarget(self, action: #selector(self.closeTapped), for: .touchUpInside)
++        self.addSubview(self.dim)
++
++        self.card.layer.cornerRadius = 28.0
++        self.card.layer.cornerCurve = .continuous
++        self.card.layer.maskedCorners = [.layerMinXMinYCorner, .layerMinXMaxYCorner]
++        self.card.clipsToBounds = true
++        self.card.overrideUserInterfaceStyle = .dark
++        self.addSubview(self.card)
++
++        self.scroll.alwaysBounceVertical = true
++        self.card.contentView.addSubview(self.scroll)
++
++        self.stack.axis = .vertical
++        self.stack.spacing = 10.0
++        self.stack.translatesAutoresizingMaskIntoConstraints = false
++        self.scroll.addSubview(self.stack)
++        NSLayoutConstraint.activate([
++            self.stack.topAnchor.constraint(equalTo: self.scroll.contentLayoutGuide.topAnchor, constant: 16.0),
++            self.stack.bottomAnchor.constraint(equalTo: self.scroll.contentLayoutGuide.bottomAnchor, constant: -16.0),
++            self.stack.leadingAnchor.constraint(equalTo: self.scroll.contentLayoutGuide.leadingAnchor, constant: 16.0),
++            self.stack.trailingAnchor.constraint(equalTo: self.scroll.contentLayoutGuide.trailingAnchor, constant: -16.0),
++            self.stack.widthAnchor.constraint(equalTo: self.scroll.frameLayoutGuide.widthAnchor, constant: -32.0)
++        ])
++
++        self.reload()
++    }
++
++    required init?(coder: NSCoder) {
++        return nil
++    }
++
++    override func layoutSubviews() {
++        super.layoutSubviews()
++        self.dim.frame = self.bounds
++        let width = min(self.bounds.width * 0.86, 380.0)
++        let transform = self.card.transform
++        self.card.transform = .identity
++        self.card.frame = CGRect(x: self.bounds.width - width, y: 0.0, width: width, height: self.bounds.height)
++        self.card.transform = transform
++        let insets = self.safeAreaInsets
++        self.scroll.frame = CGRect(x: 0.0, y: insets.top, width: width, height: self.bounds.height - insets.top - insets.bottom)
++    }
++
++    func animateIn() {
++        self.layoutIfNeeded()
++        self.dim.alpha = 0.0
++        self.card.transform = CGAffineTransform(translationX: self.card.bounds.width, y: 0.0)
++        UIView.animate(withDuration: 0.45, delay: 0.0, usingSpringWithDamping: 0.82, initialSpringVelocity: 0.4, options: [.allowUserInteraction], animations: {
++            self.dim.alpha = 1.0
++            self.card.transform = .identity
++        })
++        for (index, view) in self.stack.arrangedSubviews.enumerated() {
++            view.alpha = 0.0
++            view.transform = CGAffineTransform(translationX: 30.0, y: 0.0)
++            UIView.animate(withDuration: 0.3, delay: 0.08 + Double(index) * 0.025, options: [.curveEaseOut, .allowUserInteraction], animations: {
++                view.alpha = 1.0
++                view.transform = .identity
++            })
++        }
++    }
++
++    func animateOut(completion: @escaping () -> Void) {
++        UIView.animate(withDuration: 0.25, delay: 0.0, options: [.curveEaseIn], animations: {
++            self.dim.alpha = 0.0
++            self.card.transform = CGAffineTransform(translationX: self.card.bounds.width, y: 0.0)
++        }, completion: { _ in
++            completion()
++        })
++    }
++
++    @objc private func closeTapped() {
++        self.onClose?(nil)
++    }
++
++    private func reload() {
++        for view in self.stack.arrangedSubviews {
++            view.removeFromSuperview()
++        }
++        let defaults = UserDefaults.standard
++
++        self.stack.addArrangedSubview(self.label("✨ Меню мода", size: 26.0, weight: .heavy))
++
++        let palette = UISegmentedControl(items: ["Фиолет", "Синий", "Розовый", "Зелёный"])
++        palette.selectedSegmentIndex = defaults.integer(forKey: "mod.accent")
++        palette.addTarget(self, action: #selector(self.accentChanged(_:)), for: .valueChanged)
++        self.stack.addArrangedSubview(palette)
++
++        self.stack.addArrangedSubview(self.header("ГОСТ-РЕЖИМ"))
++        self.addSwitch("Не отмечать прочитанным", key: "mod.ghost.read")
++        self.addSwitch("Не показывать «в сети»", key: "mod.ghost.online")
++        self.addSwitch("Не показывать «печатает»", key: "mod.ghost.typing")
++        self.addSwitch("Смотреть истории скрытно", key: "mod.ghost.stories")
++
++        self.addSwitch("Размывать в списке приложений", key: "mod.privacy.blur")
++
++        for section in ModTools.shared.sections {
++            self.stack.addArrangedSubview(self.header(section.0))
++            for title in section.1 {
++                self.addButton(title, action: #selector(self.toolTapped(_:)))
++            }
++        }
++
++        self.stack.addArrangedSubview(self.header("СЕКРЕТНОЕ ПОСЛАНИЕ"))
++        self.addButton("🖼 Спрятать текст в фото", action: #selector(self.hideTapped))
++        self.addButton("🔍 Прочитать из файла PNG", action: #selector(self.revealTapped))
++
++        self.stack.addArrangedSubview(self.header("DEMO-КОЛЛЕКЦИЯ (не настоящие звёзды и NFT)"))
++        self.stack.addArrangedSubview(self.label("🪙 \(defaults.integer(forKey: "mod.coins")) монет мода", size: 20.0, weight: .bold))
++        self.addButton("+100 монет", action: #selector(self.addCoins))
++
++        let owned = defaults.stringArray(forKey: "mod.owned") ?? []
++        for (index, item) in self.items.enumerated() {
++            let has = owned.contains(item.1)
++            let title = has ? "\(item.0) \(item.1) · DEMO ✅" : "\(item.0) \(item.1) · \(item.2) 🪙"
++            let button = self.addButton(title, action: #selector(self.buy(_:)))
++            button.tag = index
++            button.isEnabled = !has
++        }
++    }
++
++    private func label(_ text: String, size: CGFloat, weight: UIFont.Weight) -> UILabel {
++        let label = UILabel()
++        label.text = text
++        label.textColor = .white
++        label.font = UIFont.systemFont(ofSize: size, weight: weight)
++        label.numberOfLines = 0
++        return label
++    }
++
++    private func header(_ text: String) -> UILabel {
++        let label = self.label(text, size: 12.0, weight: .bold)
++        label.textColor = self.accent
++        return label
++    }
++
++    private func addSwitch(_ title: String, key: String) {
++        let toggle = UISwitch()
++        toggle.isOn = UserDefaults.standard.bool(forKey: key)
++        toggle.onTintColor = self.accent
++        toggle.accessibilityIdentifier = key
++        toggle.addTarget(self, action: #selector(self.switchChanged(_:)), for: .valueChanged)
++        let row = UIStackView(arrangedSubviews: [self.label(title, size: 16.0, weight: .medium), toggle])
++        row.alignment = .center
++        row.spacing = 12.0
++        self.stack.addArrangedSubview(row)
++    }
++
++    @discardableResult
++    private func addButton(_ title: String, action: Selector) -> UIButton {
++        let button = UIButton(type: .system)
++        button.setTitle(title, for: .normal)
++        button.setTitleColor(.white, for: .normal)
++        button.setTitleColor(.lightGray, for: .disabled)
++        button.titleLabel?.font = UIFont.systemFont(ofSize: 16.0, weight: .semibold)
++        button.backgroundColor = self.accent.withAlphaComponent(0.35)
++        button.layer.cornerRadius = 14.0
++        button.layer.cornerCurve = .continuous
++        button.heightAnchor.constraint(equalToConstant: 46.0).isActive = true
++        button.addTarget(self, action: action, for: .touchUpInside)
++        self.stack.addArrangedSubview(button)
++        return button
++    }
++
++    @objc private func switchChanged(_ sender: UISwitch) {
++        if let key = sender.accessibilityIdentifier {
++            UserDefaults.standard.set(sender.isOn, forKey: key)
++            UIImpactFeedbackGenerator(style: .light).impactOccurred()
++        }
++    }
++
++    @objc private func accentChanged(_ sender: UISegmentedControl) {
++        UserDefaults.standard.set(sender.selectedSegmentIndex, forKey: "mod.accent")
++        self.reload()
++    }
++
++    @objc private func addCoins() {
++        let defaults = UserDefaults.standard
++        defaults.set(defaults.integer(forKey: "mod.coins") + 100, forKey: "mod.coins")
++        self.reload()
++    }
++
++    @objc private func buy(_ sender: UIButton) {
++        let item = self.items[sender.tag]
++        let defaults = UserDefaults.standard
++        let coins = defaults.integer(forKey: "mod.coins")
++        if coins < item.2 {
++            UINotificationFeedbackGenerator().notificationOccurred(.error)
++            return
++        }
++        var owned = defaults.stringArray(forKey: "mod.owned") ?? []
++        owned.append(item.1)
++        defaults.set(owned, forKey: "mod.owned")
++        defaults.set(coins - item.2, forKey: "mod.coins")
++        UINotificationFeedbackGenerator().notificationOccurred(.success)
++        self.reload()
++    }
++
++    @objc private func toolTapped(_ sender: UIButton) {
++        guard let title = sender.title(for: .normal) else {
++            return
++        }
++        self.onClose?({
++            ModTools.shared.run(title)
++        })
++    }
++
++    @objc private func hideTapped() {
++        self.onClose?({
++            ModSecretPhoto.shared.hide()
++        })
++    }
++
++    @objc private func revealTapped() {
++        self.onClose?({
++            ModSecretPhoto.shared.reveal()
++        })
++    }
++}
++
++@MainActor
++private final class ModSecretPhoto: NSObject, PHPickerViewControllerDelegate, UIDocumentPickerDelegate {
++    static let shared = ModSecretPhoto()
++
++    private var message = ""
++
++    func hide() {
++        let alert = UIAlertController(title: "Секретное послание", message: "Напишите текст, потом выберите фото", preferredStyle: .alert)
++        alert.addTextField(configurationHandler: nil)
++        alert.addAction(UIAlertAction(title: "Отмена", style: .cancel, handler: nil))
++        alert.addAction(UIAlertAction(title: "Выбрать фото", style: .default, handler: { [weak self, weak alert] _ in
++            guard let self = self, let text = alert?.textFields?.first?.text, !text.isEmpty else {
++                return
++            }
++            self.message = text
++            var configuration = PHPickerConfiguration()
++            configuration.filter = .images
++            let picker = PHPickerViewController(configuration: configuration)
++            picker.delegate = self
++            ModMenu.shared.topController?.present(picker, animated: true, completion: nil)
++        }))
++        ModMenu.shared.topController?.present(alert, animated: true, completion: nil)
++    }
++
++    func reveal() {
++        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [UTType.png], asCopy: true)
++        picker.delegate = self
++        ModMenu.shared.topController?.present(picker, animated: true, completion: nil)
++    }
++
++    func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
++        let provider = results.first?.itemProvider
++        picker.dismiss(animated: true, completion: {
++            provider?.loadDataRepresentation(forTypeIdentifier: UTType.image.identifier, completionHandler: { [weak self] data, _ in
++                DispatchQueue.main.async {
++                    if let data = data {
++                        self?.export(data)
++                    }
++                }
++            })
++        })
++    }
++
++    func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
++        guard let url = urls.first, let data = try? Data(contentsOf: url) else {
++            return
++        }
++        let text = self.decode(data) ?? "В этом файле нет скрытого текста"
++        DispatchQueue.main.async {
++            self.show(text)
++        }
++    }
++
++    private func show(_ text: String) {
++        let alert = UIAlertController(title: "Послание", message: text, preferredStyle: .alert)
++        alert.addAction(UIAlertAction(title: "Копировать", style: .default, handler: { _ in
++            UIPasteboard.general.string = text
++        }))
++        alert.addAction(UIAlertAction(title: "Закрыть", style: .cancel, handler: nil))
++        ModMenu.shared.topController?.present(alert, animated: true, completion: nil)
++    }
++
++    private func pixels(_ image: CGImage, width: Int, height: Int) -> CGContext? {
++        guard let space = CGColorSpace(name: CGColorSpace.sRGB), let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4, space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else {
++            return nil
++        }
++        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
++        return context
++    }
++
++    private func export(_ data: Data) {
++        guard let source = UIImage(data: data) else {
++            return
++        }
++        let scale = min(1.0, 2048.0 / max(source.size.width, source.size.height))
++        let size = CGSize(width: floor(source.size.width * scale), height: floor(source.size.height * scale))
++        let format = UIGraphicsImageRendererFormat()
++        format.scale = 1.0
++        let upright = UIGraphicsImageRenderer(size: size, format: format).image { _ in
++            source.draw(in: CGRect(origin: .zero, size: size))
++        }
++        guard let image = upright.cgImage, let context = self.pixels(image, width: image.width, height: image.height), let raw = context.data else {
++            return
++        }
++
++        let text = [UInt8](self.message.utf8)
++        var payload: [UInt8] = [0x4d, 0x53, 0x47, 0x31]
++        for shift in [24, 16, 8, 0] {
++            payload.append(UInt8((text.count >> shift) & 0xff))
++        }
++        payload.append(contentsOf: text)
++
++        let pixelCount = image.width * image.height
++        if payload.count * 8 > pixelCount * 3 {
++            self.show("Фото слишком маленькое для такого текста")
++            return
++        }
++        let buffer = raw.bindMemory(to: UInt8.self, capacity: pixelCount * 4)
++        for bit in 0 ..< payload.count * 8 {
++            let offset = (bit / 3) * 4 + bit % 3
++            let value = (payload[bit / 8] >> (7 - bit % 8)) & 1
++            buffer[offset] = (buffer[offset] & 0xfe) | value
++        }
++
++        guard let result = context.makeImage(), let png = UIImage(cgImage: result).pngData() else {
++            return
++        }
++        let url = FileManager.default.temporaryDirectory.appendingPathComponent("secret.png")
++        do {
++            try png.write(to: url, options: .atomic)
++        } catch {
++            return
++        }
++        let share = UIActivityViewController(activityItems: [url], applicationActivities: nil)
++        if let controller = ModMenu.shared.topController {
++            share.popoverPresentationController?.sourceView = controller.view
++            controller.present(share, animated: true, completion: nil)
++        }
++    }
++
++    private func decode(_ data: Data) -> String? {
++        guard let image = UIImage(data: data)?.cgImage, let context = self.pixels(image, width: image.width, height: image.height), let raw = context.data else {
++            return nil
++        }
++        let pixelCount = image.width * image.height
++        let buffer = raw.bindMemory(to: UInt8.self, capacity: pixelCount * 4)
++        let capacity = pixelCount * 3 / 8
++
++        func byte(_ index: Int) -> UInt8 {
++            var value: UInt8 = 0
++            for bit in index * 8 ..< index * 8 + 8 {
++                value = (value << 1) | (buffer[(bit / 3) * 4 + bit % 3] & 1)
++            }
++            return value
++        }
++
++        if capacity < 8 || (0 ..< 4).map(byte) != [0x4d, 0x53, 0x47, 0x31] {
++            return nil
++        }
++        var length = 0
++        for index in 4 ..< 8 {
++            length = (length << 8) | Int(byte(index))
++        }
++        if length <= 0 || length > capacity - 8 {
++            return nil
++        }
++        return String(bytes: (8 ..< 8 + length).map(byte), encoding: .utf8)
++    }
++}
+diff --git a/submodules/TelegramUI/Sources/ModTools.swift b/submodules/TelegramUI/Sources/ModTools.swift
+new file mode 100644
+index 00000000..59f8cc5c
+--- /dev/null
++++ b/submodules/TelegramUI/Sources/ModTools.swift
+@@ -0,0 +1,199 @@
++import Foundation
++import UIKit
++import PhotosUI
++import CryptoKit
++import CoreImage
++import CoreImage.CIFilterBuiltins
++import UniformTypeIdentifiers
++
++@MainActor
++final class ModTools: NSObject, PHPickerViewControllerDelegate {
++    static let shared = ModTools()
++
++    let sections: [(String, [String])] = [
++        ("ШИФРОВАНИЕ", ["🔐 Зашифровать текст паролем", "🔓 Расшифровать", "📦 В Base64", "📭 Из Base64"]),
++        ("СТИЛИ ТЕКСТА", ["↩️ Задом наперёд", "✂️ Зачёркнутый", "↔️ Р а з р я д к а", "🔀 ЗаБоРчИк", "📡 Азбука Морзе", "🔢 Посчитать символы"]),
++        ("УТИЛИТЫ", ["🔑 Придумать пароль", "🔳 Сделать QR-код", "🧹 Убрать метаданные из фото", "📝 Моя заметка", "📱 Об устройстве", "🗑 Очистить буфер обмена"]),
++        ("РАЗВЛЕЧЕНИЯ", ["🎲 Кубик", "🪙 Орёл или решка", "🎯 Случайное число 1–100"])
++    ]
++
++    func run(_ title: String) {
++        switch title {
++        case "🔐 Зашифровать текст паролем":
++            self.ask(title, fields: ["Текст", "Пароль"]) { [weak self] values in
++                let sealed = try? AES.GCM.seal(Data(values[0].utf8), using: self?.key(values[1]) ?? SymmetricKey(size: .bits256))
++                self?.show(sealed?.combined?.base64EncodedString() ?? "Не получилось")
++            }
++        case "🔓 Расшифровать":
++            self.ask(title, fields: ["Шифр", "Пароль"]) { [weak self] values in
++                guard let self = self else {
++                    return
++                }
++                guard let data = Data(base64Encoded: values[0].trimmingCharacters(in: .whitespacesAndNewlines)), let box = try? AES.GCM.SealedBox(combined: data), let plain = try? AES.GCM.open(box, using: self.key(values[1])), let text = String(data: plain, encoding: .utf8) else {
++                    self.show("Неверный пароль или шифр")
++                    return
++                }
++                self.show(text)
++            }
++        case "📦 В Base64":
++            self.transform(title) { Data($0.utf8).base64EncodedString() }
++        case "📭 Из Base64":
++            self.transform(title) { text in
++                if let data = Data(base64Encoded: text), let result = String(data: data, encoding: .utf8) {
++                    return result
++                }
++                return "Это не Base64"
++            }
++        case "↩️ Задом наперёд":
++            self.transform(title) { String($0.reversed()) }
++        case "✂️ Зачёркнутый":
++            self.transform(title) { text in text.map { "\($0)\u{0336}" }.joined() }
++        case "↔️ Р а з р я д к а":
++            self.transform(title) { text in text.map { String($0) }.joined(separator: " ") }
++        case "🔀 ЗаБоРчИк":
++            self.transform(title) { text in
++                text.enumerated().map { index, character in
++                    index % 2 == 0 ? String(character).uppercased() : String(character).lowercased()
++                }.joined()
++            }
++        case "📡 Азбука Морзе":
++            self.transform(title) { [weak self] text in self?.morse(text) ?? "" }
++        case "🔢 Посчитать символы":
++            self.transform(title) { text in
++                "Символов: \(text.count)\nСлов: \(text.split(whereSeparator: { $0.isWhitespace }).count)"
++            }
++        case "🔑 Придумать пароль":
++            let alphabet = Array("abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789!@#$%*?")
++            self.show(String((0 ..< 18).map { _ in alphabet.randomElement() ?? "x" }))
++        case "🔳 Сделать QR-код":
++            self.ask(title, fields: ["Текст или ссылка"]) { [weak self] values in
++                self?.shareQR(values[0])
++            }
++        case "🧹 Убрать метаданные из фото":
++            var configuration = PHPickerConfiguration()
++            configuration.filter = .images
++            let picker = PHPickerViewController(configuration: configuration)
++            picker.delegate = self
++            ModMenu.shared.topController?.present(picker, animated: true, completion: nil)
++        case "📝 Моя заметка":
++            self.ask(title, fields: ["Заметка"], initial: UserDefaults.standard.string(forKey: "mod.note")) { values in
++                UserDefaults.standard.set(values[0], forKey: "mod.note")
++            }
++        case "📱 Об устройстве":
++            let device = UIDevice.current
++            device.isBatteryMonitoringEnabled = true
++            let battery = device.batteryLevel < 0 ? "неизвестно" : "\(Int(device.batteryLevel * 100))%"
++            self.show("\(device.model)\n\(device.systemName) \(device.systemVersion)\nБатарея: \(battery)")
++        case "🗑 Очистить буфер обмена":
++            UIPasteboard.general.items = []
++            self.show("Буфер очищен")
++        case "🎲 Кубик":
++            self.show("Выпало: \(Int.random(in: 1 ... 6))")
++        case "🪙 Орёл или решка":
++            self.show(Bool.random() ? "Орёл" : "Решка")
++        case "🎯 Случайное число 1–100":
++            self.show("\(Int.random(in: 1 ... 100))")
++        default:
++            break
++        }
++    }
++
++    private func key(_ password: String) -> SymmetricKey {
++        return SymmetricKey(data: SHA256.hash(data: Data(password.utf8)))
++    }
++
++    private func morse(_ text: String) -> String {
++        let letters = Array("абвгдежзийклмнопрстуфхцчшщъыьэюя0123456789")
++        let codes = ".- -... .-- --. -.. . ...- --.. .. .--- -.- .-.. -- -. --- .--. .-. ... - ..- ..-. .... -.-. ---. ---- --.- --.-- -.-- -..- ..-.. ..-- .-.- ----- .---- ..--- ...-- ....- ..... -.... --... ---.. ----.".split(separator: " ").map { String($0) }
++        return text.lowercased().map { character -> String in
++            if let index = letters.firstIndex(of: character), index < codes.count {
++                return codes[index]
++            }
++            return character == " " ? "/" : String(character)
++        }.joined(separator: " ")
++    }
++
++    private func transform(_ title: String, _ apply: @escaping (String) -> String) {
++        self.ask(title, fields: ["Текст"]) { [weak self] values in
++            self?.show(apply(values[0]))
++        }
++    }
++
++    private func ask(_ title: String, fields: [String], initial: String? = nil, done: @escaping ([String]) -> Void) {
++        let alert = UIAlertController(title: title, message: nil, preferredStyle: .alert)
++        for placeholder in fields {
++            alert.addTextField(configurationHandler: { field in
++                field.placeholder = placeholder
++                field.text = initial
++                field.isSecureTextEntry = placeholder == "Пароль"
++            })
++        }
++        alert.addAction(UIAlertAction(title: "Отмена", style: .cancel, handler: nil))
++        alert.addAction(UIAlertAction(title: "Готово", style: .default, handler: { [weak alert] _ in
++            let values = (alert?.textFields ?? []).map { $0.text ?? "" }
++            if values.count == fields.count {
++                done(values)
++            }
++        }))
++        ModMenu.shared.topController?.present(alert, animated: true, completion: nil)
++    }
++
++    private func show(_ text: String) {
++        let alert = UIAlertController(title: "Результат", message: text, preferredStyle: .alert)
++        alert.addAction(UIAlertAction(title: "Копировать", style: .default, handler: { _ in
++            UIPasteboard.general.string = text
++        }))
++        alert.addAction(UIAlertAction(title: "Закрыть", style: .cancel, handler: nil))
++        ModMenu.shared.topController?.present(alert, animated: true, completion: nil)
++    }
++
++    private func share(_ item: Any) {
++        guard let controller = ModMenu.shared.topController else {
++            return
++        }
++        let share = UIActivityViewController(activityItems: [item], applicationActivities: nil)
++        share.popoverPresentationController?.sourceView = controller.view
++        controller.present(share, animated: true, completion: nil)
++    }
++
++    private func shareQR(_ text: String) {
++        let filter = CIFilter.qrCodeGenerator()
++        filter.message = Data(text.utf8)
++        guard let output = filter.outputImage?.transformed(by: CGAffineTransform(scaleX: 12.0, y: 12.0)), let image = CIContext().createCGImage(output, from: output.extent) else {
++            self.show("Слишком длинный текст")
++            return
++        }
++        self.share(UIImage(cgImage: image))
++    }
++
++    func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
++        let provider = results.first?.itemProvider
++        picker.dismiss(animated: true, completion: {
++            provider?.loadDataRepresentation(forTypeIdentifier: UTType.image.identifier, completionHandler: { [weak self] data, _ in
++                DispatchQueue.main.async {
++                    if let data = data {
++                        self?.shareClean(data)
++                    }
++                }
++            })
++        })
++    }
++
++    private func shareClean(_ data: Data) {
++        guard let source = UIImage(data: data) else {
++            return
++        }
++        let format = UIGraphicsImageRendererFormat()
++        format.scale = source.scale
++        let clean = UIGraphicsImageRenderer(size: source.size, format: format).jpegData(withCompressionQuality: 0.95, actions: { _ in
++            source.draw(at: .zero)
++        })
++        let url = FileManager.default.temporaryDirectory.appendingPathComponent("clean.jpg")
++        do {
++            try clean.write(to: url, options: .atomic)
++        } catch {
++            return
++        }
++        self.share(url)
++    }
++}
