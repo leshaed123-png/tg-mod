@@ -50,6 +50,7 @@ python3 "$HERE/tools/renew_profiles.py" build-system/fake-codesigning
 
 python3 -u build-system/Make/Make.py \
   --cacheDir="$HOME/tg-mod-build/cache" \
+  --overrideXcodeVersion \
   build \
   --configurationPath=build-system/mod-configuration.json \
   --codesigningInformationPath=build-system/fake-codesigning \
