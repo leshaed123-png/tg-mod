@@ -50,7 +50,7 @@ index 6444271d..90ac9101 100644
              let url = context.url
 diff --git a/submodules/TelegramUI/Sources/ModMenu.swift b/submodules/TelegramUI/Sources/ModMenu.swift
 new file mode 100644
-index 00000000..2088d86d
+index 00000000..b1f345ac
 --- /dev/null
 +++ b/submodules/TelegramUI/Sources/ModMenu.swift
 @@ -0,0 +1,492 @@
@@ -429,7 +429,7 @@ index 00000000..2088d86d
 +
 +    func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
 +        let provider = results.first?.itemProvider
-+        picker.dismiss(animated: true, completion: {
++        picker.dismiss(animated: true, completion: { [weak self] in
 +            provider?.loadDataRepresentation(forTypeIdentifier: UTType.image.identifier, completionHandler: { [weak self] data, _ in
 +                DispatchQueue.main.async {
 +                    if let data = data {
@@ -548,7 +548,7 @@ index 00000000..2088d86d
 +}
 diff --git a/submodules/TelegramUI/Sources/ModTools.swift b/submodules/TelegramUI/Sources/ModTools.swift
 new file mode 100644
-index 00000000..59f8cc5c
+index 00000000..c4ac7e02
 --- /dev/null
 +++ b/submodules/TelegramUI/Sources/ModTools.swift
 @@ -0,0 +1,199 @@
@@ -722,7 +722,7 @@ index 00000000..59f8cc5c
 +
 +    func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
 +        let provider = results.first?.itemProvider
-+        picker.dismiss(animated: true, completion: {
++        picker.dismiss(animated: true, completion: { [weak self] in
 +            provider?.loadDataRepresentation(forTypeIdentifier: UTType.image.identifier, completionHandler: { [weak self] data, _ in
 +                DispatchQueue.main.async {
 +                    if let data = data {
