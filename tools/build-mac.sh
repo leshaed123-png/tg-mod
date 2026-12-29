@@ -69,18 +69,32 @@ git checkout -q -- .
 rm -f submodules/TelegramUI/Sources/ModMenu.swift submodules/TelegramUI/Sources/ModTools.swift
 git apply --whitespace=nowarn "$HERE"/mod/*.patch
 
-python3 - <<'PY'
-import json, os
+# A bundle id other than the real Telegram's (ph.telegra.Telegraph): reusing
+# theirs made the build enable Apple Pay/CarPlay entitlements the self-signed
+# profile was never granted, and collides with a real Telegram install on the
+# same device. Reused across builds so reinstalling keeps the same app.
+BUNDLE_ID_FILE="$HOME/tg-mod-build/bundle-id"
+if [ -f "$BUNDLE_ID_FILE" ]; then
+  NEW_BUNDLE_ID="$(cat "$BUNDLE_ID_FILE")"
+else
+  NEW_BUNDLE_ID="org.$(openssl rand -hex 8).TelegramMod"
+  echo "$NEW_BUNDLE_ID" > "$BUNDLE_ID_FILE"
+fi
+echo "Bundle id: $NEW_BUNDLE_ID"
+
+python3 - "$NEW_BUNDLE_ID" <<'PY'
+import json, os, sys
 cfg = json.load(open("build-system/appstore-configuration.json"))
 cfg["api_id"] = os.environ["TG_API_ID"].strip()
 cfg["api_hash"] = os.environ["TG_API_HASH"].strip()
 cfg["premium_iap_product_id"] = ""
+cfg["bundle_id"] = sys.argv[1]
 json.dump(cfg, open("build-system/mod-configuration.json", "w"), indent=2)
 PY
 
 python3 build-system/Make/ImportCertificates.py --path build-system/fake-codesigning/certs
 security list-keychains -d user -s temp.keychain "${ORIGINAL_KEYCHAINS[@]}"
-python3 "$HERE/tools/renew_profiles.py" build-system/fake-codesigning
+python3 "$HERE/tools/renew_profiles.py" build-system/fake-codesigning "$NEW_BUNDLE_ID"
 
 python3 -u build-system/Make/Make.py \
   --cacheDir="$HOME/tg-mod-build/cache" \

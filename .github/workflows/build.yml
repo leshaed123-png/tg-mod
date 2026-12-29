@@ -47,13 +47,20 @@ jobs:
       - name: Write build configuration
         run: |
           cd /Users/Shared/telegram-ios
-          python3 - <<'PY'
-          import json, os
+          # A bundle id other than the real Telegram's (ph.telegra.Telegraph):
+          # reusing theirs made the build enable Apple Pay/CarPlay entitlements
+          # the self-signed profile was never granted, and collides with a real
+          # Telegram install on the same device.
+          NEW_BUNDLE_ID="org.$(openssl rand -hex 8).TelegramMod"
+          echo "NEW_BUNDLE_ID=$NEW_BUNDLE_ID" >> "$GITHUB_ENV"
+          python3 - "$NEW_BUNDLE_ID" <<'PY'
+          import json, os, sys
           path = "build-system/appstore-configuration.json"
           cfg = json.load(open(path))
           cfg["api_id"] = os.environ["TG_API_ID"].strip()
           cfg["api_hash"] = os.environ["TG_API_HASH"].strip()
           cfg["premium_iap_product_id"] = ""
+          cfg["bundle_id"] = sys.argv[1]
           json.dump(cfg, open("build-system/mod-configuration.json", "w"), indent=2)
           PY
 
@@ -62,7 +69,7 @@ jobs:
           cd /Users/Shared/telegram-ios
           df -h .
           python3 build-system/Make/ImportCertificates.py --path build-system/fake-codesigning/certs
-          python3 "$GITHUB_WORKSPACE/tools/renew_profiles.py" build-system/fake-codesigning
+          python3 "$GITHUB_WORKSPACE/tools/renew_profiles.py" build-system/fake-codesigning "$NEW_BUNDLE_ID"
           python3 -u build-system/Make/Make.py \
             --bazelUserRoot="/private/var/tmp/_bazel_containerhost" \
             build \
