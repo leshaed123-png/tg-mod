@@ -50,10 +50,10 @@ index 6444271d..90ac9101 100644
              let url = context.url
 diff --git a/submodules/TelegramUI/Sources/ModMenu.swift b/submodules/TelegramUI/Sources/ModMenu.swift
 new file mode 100644
-index 00000000..b1f345ac
+index 00000000..44db2c67
 --- /dev/null
 +++ b/submodules/TelegramUI/Sources/ModMenu.swift
-@@ -0,0 +1,492 @@
+@@ -0,0 +1,497 @@
 +import Foundation
 +import UIKit
 +import PhotosUI
@@ -81,6 +81,11 @@ index 00000000..b1f345ac
 +        tap.numberOfTouchesRequired = 3
 +        tap.delegate = self
 +        window.addGestureRecognizer(tap)
++
++        let tripleTap = UITapGestureRecognizer(target: self, action: #selector(self.threeFingerTap))
++        tripleTap.numberOfTapsRequired = 3
++        tripleTap.delegate = self
++        window.addGestureRecognizer(tripleTap)
 +
 +        NotificationCenter.default.addObserver(self, selector: #selector(self.coverScreen), name: UIApplication.willResignActiveNotification, object: nil)
 +        NotificationCenter.default.addObserver(self, selector: #selector(self.uncoverScreen), name: UIApplication.didBecomeActiveNotification, object: nil)
