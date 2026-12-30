@@ -68,6 +68,7 @@ cd "$SRC"
 git checkout -q -- .
 rm -f submodules/TelegramUI/Sources/ModMenu.swift submodules/TelegramUI/Sources/ModTools.swift
 git apply --whitespace=nowarn "$HERE"/mod/*.patch
+cp "$HERE/mod/icon/Oval.svg" "$HERE/mod/icon/Plane.svg" Telegram/Telegram-iOS/Telegram.icon/Assets/
 
 # A bundle id other than the real Telegram's (ph.telegra.Telegraph): reusing
 # theirs made the build enable Apple Pay/CarPlay entitlements the self-signed

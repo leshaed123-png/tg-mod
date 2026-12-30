@@ -37,6 +37,11 @@ jobs:
             git -C /Users/Shared/telegram-ios apply --whitespace=nowarn "$p"
           done
 
+      - name: Apply mod app icon
+        run: |
+          cp "$GITHUB_WORKSPACE/mod/icon/Oval.svg" "$GITHUB_WORKSPACE/mod/icon/Plane.svg" \
+            /Users/Shared/telegram-ios/Telegram/Telegram-iOS/Telegram.icon/Assets/
+
       - name: Select Xcode
         run: |
           cd /Users/Shared/telegram-ios
