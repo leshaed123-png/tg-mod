@@ -50,10 +50,10 @@ index 6444271d..90ac9101 100644
              let url = context.url
 diff --git a/submodules/TelegramUI/Sources/ModMenu.swift b/submodules/TelegramUI/Sources/ModMenu.swift
 new file mode 100644
-index 00000000..44db2c67
+index 00000000..1afbb4a3
 --- /dev/null
 +++ b/submodules/TelegramUI/Sources/ModMenu.swift
-@@ -0,0 +1,497 @@
+@@ -0,0 +1,608 @@
 +import Foundation
 +import UIKit
 +import PhotosUI
@@ -288,6 +288,8 @@ index 00000000..44db2c67
 +        self.stack.addArrangedSubview(self.header("СЕКРЕТНОЕ ПОСЛАНИЕ"))
 +        self.addButton("🖼 Спрятать текст в фото", action: #selector(self.hideTapped))
 +        self.addButton("🔍 Прочитать из файла PNG", action: #selector(self.revealTapped))
++        self.addButton("✍️ Спрятать текст в тексте", action: #selector(self.hideTextTapped))
++        self.addButton("🔎 Прочитать скрытый текст", action: #selector(self.revealTextTapped))
 +
 +        self.stack.addArrangedSubview(self.header("DEMO-КОЛЛЕКЦИЯ (не настоящие звёзды и NFT)"))
 +        self.stack.addArrangedSubview(self.label("🪙 \(defaults.integer(forKey: "mod.coins")) монет мода", size: 20.0, weight: .bold))
@@ -399,6 +401,115 @@ index 00000000..44db2c67
 +        self.onClose?({
 +            ModSecretPhoto.shared.reveal()
 +        })
++    }
++
++    @objc private func hideTextTapped() {
++        self.onClose?({
++            ModSecretText.shared.hide()
++        })
++    }
++
++    @objc private func revealTextTapped() {
++        self.onClose?({
++            ModSecretText.shared.reveal()
++        })
++    }
++}
++
++/// Mod: hides a secret message inside an ordinary-looking message using invisible
++/// (zero-width) Unicode characters. Someone without the mod just sees the visible
++/// text; someone with the mod can reveal the hidden part. This is plain text
++/// steganography between mod users, the same idea as the photo version above —
++/// it never changes what a link points to or shows different real content to
++/// different viewers of the same thing; it just hides extra text in plain sight.
++@MainActor
++private final class ModSecretText {
++    static let shared = ModSecretText()
++
++    private let marker: Character = "\u{200B}"
++    private let zeroBit: Character = "\u{200C}"
++    private let oneBit: Character = "\u{200D}"
++
++    func hide() {
++        let alert = UIAlertController(
++            title: "Спрятать текст в тексте",
++            message: "Видимый текст + секретный текст. Результат с невидимым посланием скопируется в буфер обмена — вставьте его в любой чат.",
++            preferredStyle: .alert
++        )
++        alert.addTextField { $0.placeholder = "Видимый текст" }
++        alert.addTextField { $0.placeholder = "Скрытый текст" }
++        alert.addAction(UIAlertAction(title: "Отмена", style: .cancel, handler: nil))
++        alert.addAction(UIAlertAction(title: "Скопировать", style: .default, handler: { [weak self, weak alert] _ in
++            guard let self = self,
++                  let secret = alert?.textFields?[1].text, !secret.isEmpty else {
++                return
++            }
++            let visible = alert?.textFields?[0].text ?? ""
++            UIPasteboard.general.string = visible + self.encode(secret)
++            let done = UIAlertController(title: "Готово", message: "Скопировано. Вставьте в сообщение как обычно.", preferredStyle: .alert)
++            done.addAction(UIAlertAction(title: "ОК", style: .default, handler: nil))
++            ModMenu.shared.topController?.present(done, animated: true, completion: nil)
++        }))
++        ModMenu.shared.topController?.present(alert, animated: true, completion: nil)
++    }
++
++    func reveal() {
++        let alert = UIAlertController(title: "Прочитать скрытый текст", message: "Вставьте (или вставится из буфера) сообщение, в котором может быть спрятан текст", preferredStyle: .alert)
++        alert.addTextField { $0.text = UIPasteboard.general.string; $0.placeholder = "Текст сообщения" }
++        alert.addAction(UIAlertAction(title: "Отмена", style: .cancel, handler: nil))
++        alert.addAction(UIAlertAction(title: "Показать", style: .default, handler: { [weak self, weak alert] _ in
++            guard let self = self, let text = alert?.textFields?.first?.text else {
++                return
++            }
++            let hidden = self.decode(text)
++            let result = UIAlertController(
++                title: hidden.isEmpty ? "Ничего не найдено" : "Скрытый текст",
++                message: hidden.isEmpty ? "В этом тексте нет вшитого послания" : hidden,
++                preferredStyle: .alert
++            )
++            result.addAction(UIAlertAction(title: "ОК", style: .default, handler: nil))
++            ModMenu.shared.topController?.present(result, animated: true, completion: nil)
++        }))
++        ModMenu.shared.topController?.present(alert, animated: true, completion: nil)
++    }
++
++    private func encode(_ text: String) -> String {
++        var out = String(self.marker)
++        for byte in Array(text.utf8) {
++            for i in (0..<8).reversed() {
++                out.append(((byte >> i) & 1 == 1) ? self.oneBit : self.zeroBit)
++            }
++        }
++        out.append(self.marker)
++        return out
++    }
++
++    private func decode(_ text: String) -> String {
++        let chars = Array(text)
++        guard let start = chars.firstIndex(of: self.marker) else {
++            return ""
++        }
++        var bits: [UInt8] = []
++        var i = start + 1
++        while i < chars.count, chars[i] != self.marker {
++            if chars[i] == self.zeroBit {
++                bits.append(0)
++            } else if chars[i] == self.oneBit {
++                bits.append(1)
++            }
++            i += 1
++        }
++        var bytes: [UInt8] = []
++        var j = 0
++        while j + 8 <= bits.count {
++            var byte: UInt8 = 0
++            for k in 0..<8 {
++                byte = (byte << 1) | bits[j + k]
++            }
++            bytes.append(byte)
++            j += 8
++        }
++        return String(bytes: bytes, encoding: .utf8) ?? ""
 +    }
 +}
 +
@@ -551,12 +662,97 @@ index 00000000..44db2c67
 +        return String(bytes: (8 ..< 8 + length).map(byte), encoding: .utf8)
 +    }
 +}
+diff --git a/submodules/TelegramUI/Sources/ModPro.swift b/submodules/TelegramUI/Sources/ModPro.swift
+new file mode 100644
+index 00000000..a8991f30
+--- /dev/null
++++ b/submodules/TelegramUI/Sources/ModPro.swift
+@@ -0,0 +1,79 @@
++import Foundation
++import CryptoKit
++
++/// Mod: a fully local, offline "cheat code" system — no server, no account, no payment.
++/// Anyone with the matching key-generator script (tools/gen_pro_code.py in the repo) can mint
++/// a code themselves; this is a shared secret baked into the app, not real security. It only
++/// gates a handful of extra joke features behind a code you hand someone yourself.
++enum ModPro {
++    /// Must match SECRET in tools/gen_pro_code.py exactly.
++    private static let secret = SymmetricKey(data: Data("TGMOD-ROKSTAR-LOCAL-KEY-V1".utf8))
++    private static let foreverMarker: UInt32 = 0xFFFFFFFF
++    private static let base32Alphabet = Array("ABCDEFGHIJKLMNOPQRSTUVWXYZ234567")
++
++    static var isActive: Bool {
++        let expiry = UInt32(bitPattern: Int32(truncatingIfNeeded: UserDefaults.standard.integer(forKey: "mod.pro.expiry")))
++        if expiry == 0 {
++            return false
++        }
++        if expiry == foreverMarker {
++            return true
++        }
++        let expiryDay = Int(expiry)
++        let today = Int(Date().timeIntervalSince1970 / 86400)
++        return today < expiryDay
++    }
++
++    static func describeStatus() -> String {
++        let expiry = UInt32(bitPattern: Int32(truncatingIfNeeded: UserDefaults.standard.integer(forKey: "mod.pro.expiry")))
++        if expiry == 0 {
++            return "PRO не активирован"
++        }
++        if expiry == foreverMarker {
++            return "PRO активен навсегда"
++        }
++        let days = Int(expiry) - Int(Date().timeIntervalSince1970 / 86400)
++        return days > 0 ? "PRO активен ещё \(days) дн." : "Срок PRO-кода истёк"
++    }
++
++    /// Returns nil on success, or an error message to show the user.
++    static func activate(code rawCode: String) -> String? {
++        let cleaned = rawCode.uppercased().filter { base32Alphabet.contains($0) }
++        guard cleaned.count == 13, let payload = decodeBase32(cleaned), payload.count == 8 else {
++            return "Код не распознан. Проверьте, что вы скопировали его целиком."
++        }
++        let expiryBytes = Array(payload[0 ..< 4])
++        let tag = Array(payload[4 ..< 8])
++        let expectedTag = Array(HMAC<SHA256>.authenticationCode(for: Data(expiryBytes), using: secret)).prefix(4)
++        guard tag == Array(expectedTag) else {
++            return "Код неверный."
++        }
++        let expiry = expiryBytes.reduce(UInt32(0)) { ($0 << 8) | UInt32($1) }
++        UserDefaults.standard.set(Int(expiry), forKey: "mod.pro.expiry")
++        return nil
++    }
++
++    private static func decodeBase32(_ text: String) -> [UInt8]? {
++        var bits: [Bool] = []
++        for character in text {
++            guard let index = base32Alphabet.firstIndex(of: character) else {
++                return nil
++            }
++            let value = index
++            for shift in stride(from: 4, through: 0, by: -1) {
++                bits.append((value >> shift) & 1 == 1)
++            }
++        }
++        var bytes: [UInt8] = []
++        var index = 0
++        while index + 8 <= bits.count {
++            var byte: UInt8 = 0
++            for bit in 0 ..< 8 {
++                byte = (byte << 1) | (bits[index + bit] ? 1 : 0)
++            }
++            bytes.append(byte)
++            index += 8
++        }
++        return bytes
++    }
++}
 diff --git a/submodules/TelegramUI/Sources/ModTools.swift b/submodules/TelegramUI/Sources/ModTools.swift
 new file mode 100644
-index 00000000..c4ac7e02
+index 00000000..cea3ac0d
 --- /dev/null
 +++ b/submodules/TelegramUI/Sources/ModTools.swift
-@@ -0,0 +1,199 @@
+@@ -0,0 +1,308 @@
 +import Foundation
 +import UIKit
 +import PhotosUI
@@ -573,7 +769,9 @@ index 00000000..c4ac7e02
 +        ("ШИФРОВАНИЕ", ["🔐 Зашифровать текст паролем", "🔓 Расшифровать", "📦 В Base64", "📭 Из Base64"]),
 +        ("СТИЛИ ТЕКСТА", ["↩️ Задом наперёд", "✂️ Зачёркнутый", "↔️ Р а з р я д к а", "🔀 ЗаБоРчИк", "📡 Азбука Морзе", "🔢 Посчитать символы"]),
 +        ("УТИЛИТЫ", ["🔑 Придумать пароль", "🔳 Сделать QR-код", "🧹 Убрать метаданные из фото", "📝 Моя заметка", "📱 Об устройстве", "🗑 Очистить буфер обмена"]),
-+        ("РАЗВЛЕЧЕНИЯ", ["🎲 Кубик", "🪙 Орёл или решка", "🎯 Случайное число 1–100"])
++        ("РАЗВЛЕЧЕНИЯ", ["🎲 Кубик", "🪙 Орёл или решка", "🎯 Случайное число 1–100", "🃏 Выбрать за меня", "🔮 Предсказание", "🎟 Случайный никнейм"]),
++        ("ЕЩЁ ТЕКСТ", ["🔠 ЗАГЛАВНЫМИ", "🔡 строчными", "🔤 Каждое Слово С Большой", "🧹 Убрать лишние пробелы", "🔗 URL-кодировать", "🔓 URL-декодировать", "🧩 Перемешать буквы", "🪞 Это палиндром?", "📏 Длина в байтах (UTF-8)"]),
++        ("PRO-КОД", ["🔑 Ввести PRO-код", "ℹ️ Статус PRO", "🧮 Разделить счёт поровну", "📅 Сколько дней до даты", "🌡 Конвертер °C ↔ °F", "🔐 PIN-код (4/6 цифр)"])
 +    ]
 +
 +    func run(_ title: String) {
@@ -617,6 +815,41 @@ index 00000000..c4ac7e02
 +            }
 +        case "📡 Азбука Морзе":
 +            self.transform(title) { [weak self] text in self?.morse(text) ?? "" }
++        case "🔠 ЗАГЛАВНЫМИ":
++            self.transform(title) { $0.uppercased() }
++        case "🔡 строчными":
++            self.transform(title) { $0.lowercased() }
++        case "🔤 Каждое Слово С Большой":
++            self.transform(title) { text in
++                text.split(separator: " ", omittingEmptySubsequences: false).map { $0.prefix(1).uppercased() + $0.dropFirst() }.joined(separator: " ")
++            }
++        case "🧹 Убрать лишние пробелы":
++            self.transform(title) { text in
++                text.split(separator: " ").joined(separator: " ")
++            }
++        case "🔗 URL-кодировать":
++            self.transform(title) { $0.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? $0 }
++        case "🔓 URL-декодировать":
++            self.transform(title) { $0.removingPercentEncoding ?? $0 }
++        case "🧩 Перемешать буквы":
++            self.transform(title) { text in
++                text.split(separator: " ").map { word -> String in
++                    guard word.count > 3 else { return String(word) }
++                    let first = word.first!
++                    let last = word.last!
++                    let middle = word.dropFirst().dropLast().shuffled()
++                    return String(first) + String(middle) + String(last)
++                }.joined(separator: " ")
++            }
++        case "🪞 Это палиндром?":
++            self.ask(title, fields: ["Текст"]) { [weak self] values in
++                let cleaned = values[0].lowercased().filter { $0.isLetter || $0.isNumber }
++                self?.show(cleaned == String(cleaned.reversed()) && !cleaned.isEmpty ? "Да, это палиндром" : "Нет")
++            }
++        case "📏 Длина в байтах (UTF-8)":
++            self.ask(title, fields: ["Текст"]) { [weak self] values in
++                self?.show("\(Data(values[0].utf8).count) байт")
++            }
 +        case "🔢 Посчитать символы":
 +            self.transform(title) { text in
 +                "Символов: \(text.count)\nСлов: \(text.split(whereSeparator: { $0.isWhitespace }).count)"
@@ -652,8 +885,80 @@ index 00000000..c4ac7e02
 +            self.show(Bool.random() ? "Орёл" : "Решка")
 +        case "🎯 Случайное число 1–100":
 +            self.show("\(Int.random(in: 1 ... 100))")
++        case "🃏 Выбрать за меня":
++            self.ask(title, fields: ["Варианты через запятую"]) { [weak self] values in
++                let options = values[0].split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
++                self?.show(options.randomElement() ?? "Нужно хотя бы два варианта")
++            }
++        case "🔮 Предсказание":
++            let fortunes = ["Сегодня повезёт в мелочах", "Стоит написать первым", "День для новых идей",
++                             "Не спеши с решением", "Кто-то скучает по тебе", "Отличный день для прогулки",
++                             "Жди хороших новостей", "Пора отдохнуть", "Сегодня всё получится"]
++            self.show(fortunes.randomElement() ?? "")
++        case "🎟 Случайный никнейм":
++            let left = ["Тихий", "Быстрый", "Ночной", "Солнечный", "Тайный", "Весёлый", "Ледяной", "Огненный"]
++            let right = ["Волк", "Лис", "Сокол", "Тигр", "Дракон", "Ворон", "Медведь", "Кот"]
++            self.show("\(left.randomElement() ?? "")\(right.randomElement() ?? "")\(Int.random(in: 10 ... 99))")
++        case "🔑 Ввести PRO-код":
++            self.ask(title, fields: ["Код"]) { [weak self] values in
++                if let error = ModPro.activate(code: values[0]) {
++                    self?.show(error)
++                } else {
++                    self?.show("Готово. " + ModPro.describeStatus())
++                }
++            }
++        case "ℹ️ Статус PRO":
++            self.show(ModPro.describeStatus())
++        case "🧮 Разделить счёт поровну":
++            self.runPro(title) { [weak self] in
++                self?.ask(title, fields: ["Сумма", "Количество человек"]) { values in
++                    guard let amount = Double(values[0].replacingOccurrences(of: ",", with: ".")), let people = Int(values[1]), people > 0 else {
++                        self?.show("Проверьте числа")
++                        return
++                    }
++                    self?.show(String(format: "По %.2f с человека", amount / Double(people)))
++                }
++            }
++        case "📅 Сколько дней до даты":
++            self.runPro(title) { [weak self] in
++                self?.ask(title, fields: ["Дата ГГГГ-ММ-ДД"]) { values in
++                    let formatter = DateFormatter()
++                    formatter.dateFormat = "yyyy-MM-dd"
++                    formatter.timeZone = TimeZone(identifier: "UTC")
++                    guard let date = formatter.date(from: values[0].trimmingCharacters(in: .whitespaces)) else {
++                        self?.show("Формат: 2027-01-01")
++                        return
++                    }
++                    let days = Calendar.current.dateComponents([.day], from: Date(), to: date).day ?? 0
++                    self?.show(days >= 0 ? "Осталось \(days) дн." : "Это было \(-days) дн. назад")
++                }
++            }
++        case "🌡 Конвертер °C ↔ °F":
++            self.runPro(title) { [weak self] in
++                self?.ask(title, fields: ["Градусы Цельсия"]) { values in
++                    guard let celsius = Double(values[0].replacingOccurrences(of: ",", with: ".")) else {
++                        self?.show("Введите число")
++                        return
++                    }
++                    self?.show(String(format: "%.1f °C = %.1f °F", celsius, celsius * 9 / 5 + 32))
++                }
++            }
++        case "🔐 PIN-код (4/6 цифр)":
++            self.runPro(title) { [weak self] in
++                let digits = (0 ..< 6).map { _ in String(Int.random(in: 0 ... 9)) }.joined()
++                self?.show("4 цифры: \(digits.prefix(4))\n6 цифр: \(digits)")
++            }
 +        default:
 +            break
++        }
++    }
++
++    /// Runs `action` if a PRO code is active, otherwise explains why not.
++    private func runPro(_ title: String, _ action: @escaping () -> Void) {
++        if ModPro.isActive {
++            action()
++        } else {
++            self.show("Нужен PRO-код. Открой «🔑 Ввести PRO-код».")
 +        }
 +    }
 +
