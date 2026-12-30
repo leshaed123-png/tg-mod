@@ -87,11 +87,11 @@ jobs:
         run: |
           mkdir -p "$GITHUB_WORKSPACE/artifacts"
           cd /Users/Shared/telegram-ios
-          cp bazel-out/applebin_ios-ios_arm*-opt-ST-*/bin/Telegram/Telegram.ipa "$GITHUB_WORKSPACE/artifacts/"
+          cp bazel-out/applebin_ios-ios_arm*-opt-ST-*/bin/Telegram/Telegram.ipa "$GITHUB_WORKSPACE/artifacts/LeshaGram.ipa"
 
       - name: Upload IPA
         uses: actions/upload-artifact@v4
         with:
-          name: mod-ipa
-          path: artifacts/Telegram.ipa
+          name: LeshaGram
+          path: artifacts/LeshaGram.ipa
           if-no-files-found: error

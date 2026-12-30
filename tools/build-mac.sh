@@ -66,7 +66,7 @@ cd "$SRC"
 
 # Start from clean sources, then apply the mod.
 git checkout -q -- .
-rm -f submodules/TelegramUI/Sources/ModMenu.swift submodules/TelegramUI/Sources/ModTools.swift
+rm -f submodules/TelegramUI/Sources/ModMenu.swift submodules/TelegramUI/Sources/ModTools.swift submodules/TelegramUI/Sources/ModPro.swift submodules/TelegramUI/Sources/ModOwner.swift
 git apply --whitespace=nowarn "$HERE"/mod/*.patch
 cp "$HERE/mod/icon/Oval.svg" "$HERE/mod/icon/Plane.svg" Telegram/Telegram-iOS/Telegram.icon/Assets/
 
@@ -106,5 +106,5 @@ python3 -u build-system/Make/Make.py \
   --configuration=release_arm64 \
   --buildNumber=100001
 
-cp bazel-out/applebin_ios-ios_arm*-opt-ST-*/bin/Telegram/Telegram.ipa "$HOME/Desktop/Telegram.ipa"
-echo "Done: ~/Desktop/Telegram.ipa"
+cp bazel-out/applebin_ios-ios_arm*-opt-ST-*/bin/Telegram/Telegram.ipa "$HOME/Desktop/LeshaGram.ipa"
+echo "Done: ~/Desktop/LeshaGram.ipa"

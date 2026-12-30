@@ -1,3 +1,30 @@
+diff --git a/Telegram/BUILD b/Telegram/BUILD
+index 50927814..ceb56bcc 100644
+--- a/Telegram/BUILD
++++ b/Telegram/BUILD
+@@ -643,7 +643,7 @@ plist_fragment(
+     template =
+     """
+     <key>CFBundleDisplayName</key>
+-    <string>Telegram</string>
++    <string>ЛешаГрам</string>
+     """
+ )
+ 
+@@ -1803,11 +1803,11 @@ plist_fragment(
+     <key>CFBundleDevelopmentRegion</key>
+     <string>en</string>
+     <key>CFBundleDisplayName</key>
+-    <string>Telegram</string>
++    <string>ЛешаГрам</string>
+     <key>CFBundleIdentifier</key>
+     <string>{telegram_bundle_id}</string>
+     <key>CFBundleName</key>
+-    <string>Telegram</string>
++    <string>ЛешаГрам</string>
+     <key>CFBundlePackageType</key>
+     <string>APPL</string>
+     <key>CFBundleSignature</key>
 diff --git a/submodules/TelegramCore/Sources/Network/Network.swift b/submodules/TelegramCore/Sources/Network/Network.swift
 index 1072269c..ad2eb984 100644
 --- a/submodules/TelegramCore/Sources/Network/Network.swift
@@ -35,25 +62,36 @@ index 1072269c..ad2eb984 100644
 +    return UserDefaults.standard.bool(forKey: key)
 +}
 diff --git a/submodules/TelegramUI/Sources/AppDelegate.swift b/submodules/TelegramUI/Sources/AppDelegate.swift
-index 6444271d..90ac9101 100644
+index 6444271d..cfb1830c 100644
 --- a/submodules/TelegramUI/Sources/AppDelegate.swift
 +++ b/submodules/TelegramUI/Sources/AppDelegate.swift
-@@ -1910,6 +1910,9 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
+@@ -1910,6 +1910,20 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
  
          self.mainWindow?.updateDeviceMetrics()
          self.window?.makeKeyAndVisible()
 +        if let window = self.window {
 +            ModMenu.shared.install(in: window)
 +        }
++        let _ = (self.sharedContextPromise.get()
++        |> deliverOnMainQueue
++        |> mapToSignal { sharedApplicationContext -> Signal<Int64?, NoError> in
++            return sharedApplicationContext.sharedContext.activeAccountContexts
++            |> map { primary, _, _ -> Int64? in
++                return primary?.account.peerId.id._internalGetInt64Value()
++            }
++        }
++        |> deliverOnMainQueue).startStandalone(next: { userId in
++            ModOwner.currentUserId = userId
++        })
  
          for context in connectionOptions.urlContexts {
              let url = context.url
 diff --git a/submodules/TelegramUI/Sources/ModMenu.swift b/submodules/TelegramUI/Sources/ModMenu.swift
 new file mode 100644
-index 00000000..1afbb4a3
+index 00000000..c9062e08
 --- /dev/null
 +++ b/submodules/TelegramUI/Sources/ModMenu.swift
-@@ -0,0 +1,608 @@
+@@ -0,0 +1,660 @@
 +import Foundation
 +import UIKit
 +import PhotosUI
@@ -285,6 +323,16 @@ index 00000000..1afbb4a3
 +            }
 +        }
 +
++        if ModOwner.isOwner {
++            self.stack.addArrangedSubview(self.header("✨ СОЗДАТЬ PRO-КОД (только создатель)"))
++            self.addButton("🗓 Неделя", action: #selector(self.genWeekTapped))
++            self.addButton("🗓 2 недели", action: #selector(self.genTwoWeeksTapped))
++            self.addButton("🗓 Месяц", action: #selector(self.genMonthTapped))
++            self.addButton("🗓 Год", action: #selector(self.genYearTapped))
++            self.addButton("♾️ Навсегда", action: #selector(self.genForeverTapped))
++            self.addButton("🔧 Свой срок (дней)", action: #selector(self.genCustomTapped))
++        }
++
 +        self.stack.addArrangedSubview(self.header("СЕКРЕТНОЕ ПОСЛАНИЕ"))
 +        self.addButton("🖼 Спрятать текст в фото", action: #selector(self.hideTapped))
 +        self.addButton("🔍 Прочитать из файла PNG", action: #selector(self.revealTapped))
@@ -413,6 +461,48 @@ index 00000000..1afbb4a3
 +        self.onClose?({
 +            ModSecretText.shared.reveal()
 +        })
++    }
++
++    @objc private func genWeekTapped() {
++        self.presentGeneratedCode(ModPro.generate(daysFromToday: 7))
++    }
++
++    @objc private func genTwoWeeksTapped() {
++        self.presentGeneratedCode(ModPro.generate(daysFromToday: 14))
++    }
++
++    @objc private func genMonthTapped() {
++        self.presentGeneratedCode(ModPro.generate(daysFromToday: 30))
++    }
++
++    @objc private func genYearTapped() {
++        self.presentGeneratedCode(ModPro.generate(daysFromToday: 365))
++    }
++
++    @objc private func genForeverTapped() {
++        self.presentGeneratedCode(ModPro.generateForever())
++    }
++
++    @objc private func genCustomTapped() {
++        let alert = UIAlertController(title: "Свой срок", message: "На сколько дней от сегодня?", preferredStyle: .alert)
++        alert.addTextField { $0.keyboardType = .numberPad; $0.placeholder = "Например, 45" }
++        alert.addAction(UIAlertAction(title: "Отмена", style: .cancel, handler: nil))
++        alert.addAction(UIAlertAction(title: "Создать", style: .default, handler: { [weak self, weak alert] _ in
++            guard let self = self, let text = alert?.textFields?.first?.text, let days = Int(text), days > 0 else {
++                return
++            }
++            self.presentGeneratedCode(ModPro.generate(daysFromToday: days))
++        }))
++        ModMenu.shared.topController?.present(alert, animated: true, completion: nil)
++    }
++
++    private func presentGeneratedCode(_ code: String) {
++        let alert = UIAlertController(title: "PRO-код создан", message: code, preferredStyle: .alert)
++        alert.addAction(UIAlertAction(title: "Скопировать", style: .default, handler: { _ in
++            UIPasteboard.general.string = code
++        }))
++        alert.addAction(UIAlertAction(title: "ОК", style: .cancel, handler: nil))
++        ModMenu.shared.topController?.present(alert, animated: true, completion: nil)
 +    }
 +}
 +
@@ -662,12 +752,49 @@ index 00000000..1afbb4a3
 +        return String(bytes: (8 ..< 8 + length).map(byte), encoding: .utf8)
 +    }
 +}
+diff --git a/submodules/TelegramUI/Sources/ModOwner.swift b/submodules/TelegramUI/Sources/ModOwner.swift
+new file mode 100644
+index 00000000..f48313b6
+--- /dev/null
++++ b/submodules/TelegramUI/Sources/ModOwner.swift
+@@ -0,0 +1,31 @@
++import Foundation
++
++/// Mod: tracks whether the Telegram account currently signed in on this device is the
++/// mod owner's own account. Used only to decide whether the in-app "create a PRO code"
++/// admin button is shown — everyone else just sees the normal "enter a PRO code" option.
++/// This checks the real logged-in Telegram user id (set from AppDelegate, which reads it
++/// off the active account), not a password or anything baked into the IPA, so a copy of
++/// the app installed on someone else's phone, signed into their own Telegram account,
++/// never shows the admin button — only signing into this one specific account does.
++enum ModOwner {
++    /// The creator's own numeric Telegram user id. Get yours from a bot like @userinfobot
++    /// (it replies with "Id: <number>"), then replace the 0 below before building.
++    static let ownerUserId: Int64 = 0
++
++    static var currentUserId: Int64? {
++        didSet {
++            NotificationCenter.default.post(name: .modOwnerStatusChanged, object: nil)
++        }
++    }
++
++    static var isOwner: Bool {
++        guard ownerUserId != 0, let currentUserId else {
++            return false
++        }
++        return currentUserId == ownerUserId
++    }
++}
++
++extension Notification.Name {
++    static let modOwnerStatusChanged = Notification.Name("Mod.OwnerStatusChanged")
++}
 diff --git a/submodules/TelegramUI/Sources/ModPro.swift b/submodules/TelegramUI/Sources/ModPro.swift
 new file mode 100644
-index 00000000..a8991f30
+index 00000000..1fb8732a
 --- /dev/null
 +++ b/submodules/TelegramUI/Sources/ModPro.swift
-@@ -0,0 +1,79 @@
+@@ -0,0 +1,126 @@
 +import Foundation
 +import CryptoKit
 +
@@ -721,6 +848,53 @@ index 00000000..a8991f30
 +        let expiry = expiryBytes.reduce(UInt32(0)) { ($0 << 8) | UInt32($1) }
 +        UserDefaults.standard.set(Int(expiry), forKey: "mod.pro.expiry")
 +        return nil
++    }
++
++    /// Mints a code the same way tools/gen_pro_code.py does. Only exposed to the UI when
++    /// ModOwner.isOwner is true (see ModOwner.swift / ModMenu.swift) — this does not make the
++    /// code itself any more secret than before, it just means the in-app "create a code" button
++    /// only shows up for the account the mod owner picked.
++    static func generate(expiryDay: UInt32) -> String {
++        let expiryBytes = (0 ..< 4).map { UInt8((expiryDay >> (8 * (3 - $0))) & 0xFF) }
++        let tag = Array(HMAC<SHA256>.authenticationCode(for: Data(expiryBytes), using: secret)).prefix(4)
++        let raw = encodeBase32(expiryBytes + Array(tag))
++        return stride(from: 0, to: raw.count, by: 4).map { i -> String in
++            let end = raw.index(raw.startIndex, offsetBy: min(i + 4, raw.count))
++            let start = raw.index(raw.startIndex, offsetBy: i)
++            return String(raw[start ..< end])
++        }.joined(separator: "-")
++    }
++
++    static func generate(daysFromToday days: Int) -> String {
++        let today = Int(Date().timeIntervalSince1970 / 86400)
++        return generate(expiryDay: UInt32(today + days))
++    }
++
++    static func generateForever() -> String {
++        return generate(expiryDay: foreverMarker)
++    }
++
++    private static func encodeBase32(_ bytes: [UInt8]) -> String {
++        var bits: [Bool] = []
++        for byte in bytes {
++            for shift in stride(from: 7, through: 0, by: -1) {
++                bits.append((byte >> shift) & 1 == 1)
++            }
++        }
++        while bits.count % 5 != 0 {
++            bits.append(false)
++        }
++        var out = ""
++        var index = 0
++        while index < bits.count {
++            var value = 0
++            for bit in 0 ..< 5 {
++                value = (value << 1) | (bits[index + bit] ? 1 : 0)
++            }
++            out.append(base32Alphabet[value])
++            index += 5
++        }
++        return out
 +    }
 +
 +    private static func decodeBase32(_ text: String) -> [UInt8]? {
