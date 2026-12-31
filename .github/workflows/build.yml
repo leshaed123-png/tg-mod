@@ -87,7 +87,7 @@ jobs:
         run: |
           mkdir -p "$GITHUB_WORKSPACE/artifacts"
           cd /Users/Shared/telegram-ios
-          cp bazel-out/applebin_ios-ios_arm*-opt-ST-*/bin/Telegram/Telegram.ipa "$GITHUB_WORKSPACE/artifacts/LeshaGram.ipa"
+          cp bazel-bin/Telegram/Telegram.ipa "$GITHUB_WORKSPACE/artifacts/LeshaGram.ipa"
 
       - name: Upload IPA
         uses: actions/upload-artifact@v4

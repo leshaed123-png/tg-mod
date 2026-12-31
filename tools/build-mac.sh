@@ -106,5 +106,5 @@ python3 -u build-system/Make/Make.py \
   --configuration=release_arm64 \
   --buildNumber=100001
 
-cp bazel-out/applebin_ios-ios_arm*-opt-ST-*/bin/Telegram/Telegram.ipa "$HOME/Desktop/LeshaGram.ipa"
+cp bazel-bin/Telegram/Telegram.ipa "$HOME/Desktop/LeshaGram.ipa"
 echo "Done: ~/Desktop/LeshaGram.ipa"
