@@ -754,7 +754,7 @@ index 00000000..c9062e08
 +}
 diff --git a/submodules/TelegramUI/Sources/ModOwner.swift b/submodules/TelegramUI/Sources/ModOwner.swift
 new file mode 100644
-index 00000000..f48313b6
+index 00000000..dd03938c
 --- /dev/null
 +++ b/submodules/TelegramUI/Sources/ModOwner.swift
 @@ -0,0 +1,31 @@
@@ -770,7 +770,7 @@ index 00000000..f48313b6
 +enum ModOwner {
 +    /// The creator's own numeric Telegram user id. Get yours from a bot like @userinfobot
 +    /// (it replies with "Id: <number>"), then replace the 0 below before building.
-+    static let ownerUserId: Int64 = 0
++    static let ownerUserId: Int64 = 6347592509
 +
 +    static var currentUserId: Int64? {
 +        didSet {
