@@ -67,7 +67,7 @@ cd "$SRC"
 # Start from clean sources, then apply the mod.
 git checkout -q -- .
 rm -f submodules/TelegramUI/Sources/ModMenu.swift submodules/TelegramUI/Sources/ModTools.swift submodules/TelegramUI/Sources/ModPro.swift submodules/TelegramUI/Sources/ModOwner.swift
-git apply --whitespace=nowarn "$HERE"/mod/*.patch
+git apply --whitespace=nowarn "$HERE/mod/mod.patch"
 cp "$HERE/mod/icon/Oval.svg" "$HERE/mod/icon/Plane.svg" Telegram/Telegram-iOS/Telegram.icon/Assets/
 
 # A bundle id other than the real Telegram's (ph.telegra.Telegraph): reusing
