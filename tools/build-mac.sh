@@ -90,6 +90,14 @@ cfg["api_id"] = os.environ["TG_API_ID"].strip()
 cfg["api_hash"] = os.environ["TG_API_HASH"].strip()
 cfg["premium_iap_product_id"] = ""
 cfg["bundle_id"] = sys.argv[1]
+# Our random bundle id has no real iCloud container registered with Apple for it
+# (the entitlement would declare iCloud.<bundle_id>, but nothing backs that for a
+# self-signed build), and Telegram's own CloudKit init hits a hard fatalError when
+# the entitlement doesn't match a real container -- this was the actual black-screen
+# crash (confirmed from a device crash log: trapped inside CloudKit, called from
+# TelegramCoreFramework during startup). Disabling iCloud removes the entitlement
+# and the code path entirely.
+cfg["enable_icloud"] = False
 json.dump(cfg, open("build-system/mod-configuration.json", "w"), indent=2)
 PY
 

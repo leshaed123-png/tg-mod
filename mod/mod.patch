@@ -62,10 +62,32 @@ index 1072269c..ad2eb984 100644
 +    return UserDefaults.standard.bool(forKey: key)
 +}
 diff --git a/submodules/TelegramUI/Sources/AppDelegate.swift b/submodules/TelegramUI/Sources/AppDelegate.swift
-index 6444271d..cfb1830c 100644
+index 6444271d..aa03c360 100644
 --- a/submodules/TelegramUI/Sources/AppDelegate.swift
 +++ b/submodules/TelegramUI/Sources/AppDelegate.swift
-@@ -1910,6 +1910,20 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
+@@ -687,9 +687,18 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
+             networkEngineFactory: RustNetworkEngineFactory()
+         )
+         
+-        guard let appGroupUrl = maybeAppGroupUrl else {
+-            self.mainWindow?.presentNative(UIAlertController(title: nil, message: "Error 2", preferredStyle: .alert))
+-            return true
++        // Mod: a sideloaded/self-signed build (especially with a free Apple ID) can fail to
++        // get a real App Group container even with the entitlement rewritten correctly --
++        // the stock code just shows a blank "Error 2" alert and never finishes launching,
++        // which looks like a black screen. Fall back to the app's own sandbox folder instead
++        // of stopping here.
++        let appGroupUrl: URL
++        if let maybeAppGroupUrl {
++            appGroupUrl = maybeAppGroupUrl
++        } else {
++            let fallbackUrl = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("ModContainer", isDirectory: true)
++            let _ = try? FileManager.default.createDirectory(at: fallbackUrl, withIntermediateDirectories: true, attributes: nil)
++            appGroupUrl = fallbackUrl
+         }
+         
+         var isDebugConfiguration = false
+@@ -1910,6 +1919,20 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
  
          self.mainWindow?.updateDeviceMetrics()
          self.window?.makeKeyAndVisible()
@@ -88,10 +110,10 @@ index 6444271d..cfb1830c 100644
              let url = context.url
 diff --git a/submodules/TelegramUI/Sources/ModMenu.swift b/submodules/TelegramUI/Sources/ModMenu.swift
 new file mode 100644
-index 00000000..c9062e08
+index 00000000..ee4ba6cb
 --- /dev/null
 +++ b/submodules/TelegramUI/Sources/ModMenu.swift
-@@ -0,0 +1,660 @@
+@@ -0,0 +1,704 @@
 +import Foundation
 +import UIKit
 +import PhotosUI
@@ -208,7 +230,8 @@ index 00000000..c9062e08
 +    private let colors: [UIColor] = [.systemPurple, .systemBlue, .systemPink, .systemGreen]
 +    private let items: [(String, String, Int)] = [
 +        ("🐉", "Дракон", 500), ("💎", "Кристалл", 300), ("🚀", "Ракета", 200), ("👑", "Корона", 400),
-+        ("🦊", "Лис", 150), ("🌌", "Галактика", 600), ("🎩", "Цилиндр", 100), ("🔥", "Пламя", 250)
++        ("🦊", "Лис", 150), ("🌌", "Галактика", 600), ("🎩", "Цилиндр", 100), ("🔥", "Пламя", 250),
++        ("⭐", "DEMO-звезда", 50), ("🎁", "DEMO-подарок", 150), ("🎆", "Салют", 80), ("🏆", "Кубок", 350)
 +    ]
 +
 +    private var accent: UIColor {
@@ -339,10 +362,24 @@ index 00000000..c9062e08
 +        self.addButton("✍️ Спрятать текст в тексте", action: #selector(self.hideTextTapped))
 +        self.addButton("🔎 Прочитать скрытый текст", action: #selector(self.revealTextTapped))
 +
++        self.stack.addArrangedSubview(self.header("DEMO-МАРКЕТ: ЗВЁЗДЫ И ГРАММЫ (не настоящие — работают только между установками мода)"))
++        self.stack.addArrangedSubview(self.label(ModMarket.balanceText(), size: 18.0, weight: .bold))
++        for title in ModMarket.shared.titles {
++            self.addButton(title, action: #selector(self.marketTapped(_:)))
++        }
++
 +        self.stack.addArrangedSubview(self.header("DEMO-КОЛЛЕКЦИЯ (не настоящие звёзды и NFT)"))
++        if defaults.bool(forKey: "mod.demoPremium") {
++            self.stack.addArrangedSubview(self.label("💎 DEMO Premium активен (это не настоящий Telegram Premium)", size: 14.0, weight: .semibold))
++        }
 +        self.stack.addArrangedSubview(self.label("🪙 \(defaults.integer(forKey: "mod.coins")) монет мода", size: 20.0, weight: .bold))
 +        self.addButton("+100 монет", action: #selector(self.addCoins))
-+
++        if ModOwner.isOwner {
++            self.addButton("🛠 Начислить 1000 монет (создатель)", action: #selector(self.addCoinsAdmin))
++        }
++        if !defaults.bool(forKey: "mod.demoPremium") {
++            self.addButton("💎 Включить DEMO Premium · 500 🪙", action: #selector(self.buyDemoPremium))
++        }
 +        let owned = defaults.stringArray(forKey: "mod.owned") ?? []
 +        for (index, item) in self.items.enumerated() {
 +            let has = owned.contains(item.1)
@@ -412,6 +449,35 @@ index 00000000..c9062e08
 +        let defaults = UserDefaults.standard
 +        defaults.set(defaults.integer(forKey: "mod.coins") + 100, forKey: "mod.coins")
 +        self.reload()
++    }
++
++    @objc private func addCoinsAdmin() {
++        guard ModOwner.isOwner else { return }
++        let defaults = UserDefaults.standard
++        defaults.set(defaults.integer(forKey: "mod.coins") + 1000, forKey: "mod.coins")
++        self.reload()
++    }
++
++    @objc private func buyDemoPremium() {
++        let defaults = UserDefaults.standard
++        let coins = defaults.integer(forKey: "mod.coins")
++        if coins < 500 {
++            UINotificationFeedbackGenerator().notificationOccurred(.error)
++            return
++        }
++        defaults.set(coins - 500, forKey: "mod.coins")
++        defaults.set(true, forKey: "mod.demoPremium")
++        UINotificationFeedbackGenerator().notificationOccurred(.success)
++        self.reload()
++    }
++
++    @objc private func marketTapped(_ sender: UIButton) {
++        guard let title = sender.title(for: .normal) else {
++            return
++        }
++        self.onClose?({
++            ModMarket.shared.run(title)
++        })
 +    }
 +
 +    @objc private func buy(_ sender: UIButton) {
@@ -923,10 +989,10 @@ index 00000000..1fb8732a
 +}
 diff --git a/submodules/TelegramUI/Sources/ModTools.swift b/submodules/TelegramUI/Sources/ModTools.swift
 new file mode 100644
-index 00000000..cea3ac0d
+index 00000000..73978030
 --- /dev/null
 +++ b/submodules/TelegramUI/Sources/ModTools.swift
-@@ -0,0 +1,308 @@
+@@ -0,0 +1,549 @@
 +import Foundation
 +import UIKit
 +import PhotosUI
@@ -1233,5 +1299,246 @@ index 00000000..cea3ac0d
 +            return
 +        }
 +        self.share(url)
++    }
++}
++
++/// Mod: a purely local DEMO market. Nothing here is a real Telegram star, gift,
++/// Gram or Premium subscription, and nothing is sent to Telegram's servers —
++/// "sending" a gift just hides a marker in an ordinary text message (the same
++/// invisible zero-width technique as ModSecretText above) that another mod
++/// install can decode to credit its own local balance. A non-mod recipient
++/// just sees the plain visible text.
++@MainActor
++final class ModMarket {
++    static let shared = ModMarket()
++
++    private let gifts: [(String, Int, String)] = [
++        ("🧸 Мишка", 50, "s"), ("🌹 Роза", 25, "s"), ("🎂 Торт", 75, "s"), ("🚀 Ракета", 150, "s"),
++        ("💎 Алмаз", 500, "s"), ("🏆 Кубок", 300, "s"), ("🐸 Лягушка", 5, "g"), ("👑 Корона", 20, "g"),
++        ("🐉 Дракон", 50, "g"), ("🛸 Тарелка", 35, "g")
++    ]
++    private let secretKey = SymmetricKey(data: Data("LESHAGRAM-DEMO-GRANT-V1".utf8))
++    private let zero: Character = "\u{200C}"
++    private let one: Character = "\u{200D}"
++    private let marker: Character = "\u{200B}"
++
++    var titles: [String] {
++        var result = ["🛒 Купить подарок", "🎒 Мои подарки", "📤 Отправить подарок", "📥 Принять подарок", "🎟 Активировать код начисления"]
++        if ModOwner.isOwner {
++            result += ["➕ Начислить себе", "🧾 Создать код начисления (для друзей)"]
++        }
++        return result
++    }
++
++    static func balanceText() -> String {
++        let defaults = UserDefaults.standard
++        return "⭐ \(defaults.integer(forKey: "mod.market.s")) · 💰 \(defaults.integer(forKey: "mod.market.g")) грам"
++    }
++
++    private var inventory: [Int] {
++        get { (UserDefaults.standard.array(forKey: "mod.market.inventory") as? [Int]) ?? [] }
++        set { UserDefaults.standard.set(newValue, forKey: "mod.market.inventory") }
++    }
++
++    func run(_ title: String) {
++        switch title {
++        case "🛒 Купить подарок":
++            let options = self.gifts.map { "\($0.0) · \($0.1) \($0.2 == "s" ? "⭐" : "грам")" }
++            self.choose("Маркет (демо)", options) { [weak self] index in
++                self?.buy(index)
++            }
++        case "🎒 Мои подарки":
++            let names = self.inventory.map { self.gifts[$0].0 }
++            self.show(names.isEmpty ? "Пока пусто" : names.joined(separator: "\n"))
++        case "📤 Отправить подарок":
++            let owned = self.inventory
++            if owned.isEmpty {
++                self.show("Сначала купи подарок")
++                return
++            }
++            self.choose("Какой подарок отправить?", owned.map { self.gifts[$0].0 }) { [weak self] position in
++                self?.send(position)
++            }
++        case "📥 Принять подарок":
++            self.ask("Вставь сообщение с подарком", "Сообщение") { [weak self] text in
++                self?.receive(text)
++            }
++        case "🎟 Активировать код начисления":
++            self.ask("Код начисления", "Код") { [weak self] text in
++                self?.redeem(text.trimmingCharacters(in: .whitespacesAndNewlines))
++            }
++        case "➕ Начислить себе":
++            guard ModOwner.isOwner else { return }
++            self.chooseCurrency { [weak self] currency, amount in
++                self?.add(amount, currency)
++                self?.show("Начислено. " + ModMarket.balanceText())
++            }
++        case "🧾 Создать код начисления (для друзей)":
++            guard ModOwner.isOwner else { return }
++            self.chooseCurrency { [weak self] currency, amount in
++                guard let self = self else { return }
++                let code = self.makeGrantCode(currency: currency, amount: amount)
++                UIPasteboard.general.string = code
++                self.show("Код скопирован:\n" + code)
++            }
++        default:
++            break
++        }
++    }
++
++    private func add(_ amount: Int, _ currency: String) {
++        let key = "mod.market." + currency
++        UserDefaults.standard.set(UserDefaults.standard.integer(forKey: key) + amount, forKey: key)
++    }
++
++    private func spend(_ amount: Int, _ currency: String) -> Bool {
++        if UserDefaults.standard.integer(forKey: "mod.market." + currency) < amount {
++            return false
++        }
++        self.add(-amount, currency)
++        return true
++    }
++
++    private func buy(_ index: Int) {
++        let gift = self.gifts[index]
++        if self.spend(gift.1, gift.2) {
++            self.inventory = self.inventory + [index]
++            self.show("Куплено: " + gift.0)
++        } else {
++            self.show("Не хватает. Нужен код начисления от создателя мода.")
++        }
++    }
++
++    private func hmacHex(_ body: String) -> String {
++        let code = HMAC<SHA256>.authenticationCode(for: Data(body.utf8), using: self.secretKey)
++        return Array(code).prefix(6).map { String(format: "%02x", $0) }.joined()
++    }
++
++    private func markUsed(_ id: String) -> Bool {
++        var used = UserDefaults.standard.stringArray(forKey: "mod.market.used") ?? []
++        if used.contains(id) {
++            return false
++        }
++        used.append(id)
++        if used.count > 500 {
++            used.removeFirst(used.count - 500)
++        }
++        UserDefaults.standard.set(used, forKey: "mod.market.used")
++        return true
++    }
++
++    private func makeGrantCode(currency: String, amount: Int) -> String {
++        let nonce = Int.random(in: 100000 ... 999999)
++        let body = "\(currency).\(amount).\(nonce)"
++        return body + "." + self.hmacHex(body)
++    }
++
++    private func redeem(_ code: String) {
++        let parts = code.split(separator: ".").map { String($0) }
++        guard parts.count == 4, parts[0] == "s" || parts[0] == "g", let amount = Int(parts[1]), amount > 0, amount <= 1_000_000,
++              self.hmacHex(parts[0 ..< 3].joined(separator: ".")) == parts[3] else {
++            self.show("Код неверный")
++            return
++        }
++        if self.markUsed("grant." + code) {
++            self.add(amount, parts[0])
++            self.show("Начислено. " + ModMarket.balanceText())
++        } else {
++            self.show("Этот код уже использован")
++        }
++    }
++
++    private func send(_ position: Int) {
++        var owned = self.inventory
++        let index = owned.remove(at: position)
++        self.inventory = owned
++        let payload = "\(index).\(Int.random(in: 100000 ... 999999))"
++        var hidden = String(self.marker)
++        for byte in payload.utf8 {
++            for shift in stride(from: 7, through: 0, by: -1) {
++                hidden.append((byte >> shift) & 1 == 1 ? self.one : self.zero)
++            }
++        }
++        hidden.append(self.marker)
++        UIPasteboard.general.string = "🎁 Демо-подарок из мода (не настоящий): " + self.gifts[index].0 + hidden
++        self.show("Сообщение скопировано. Вставь его в чат — без мода виден только обычный текст.")
++    }
++
++    private func receive(_ text: String) {
++        let chars = Array(text)
++        guard let start = chars.firstIndex(of: self.marker) else {
++            self.show("Подарок не найден. Скопируй сообщение целиком.")
++            return
++        }
++        var bits: [UInt8] = []
++        var i = start + 1
++        while i < chars.count, chars[i] != self.marker {
++            if chars[i] == self.zero {
++                bits.append(0)
++            } else if chars[i] == self.one {
++                bits.append(1)
++            }
++            i += 1
++        }
++        var bytes: [UInt8] = []
++        var j = 0
++        while j + 8 <= bits.count {
++            var byte: UInt8 = 0
++            for k in 0 ..< 8 {
++                byte = (byte << 1) | bits[j + k]
++            }
++            bytes.append(byte)
++            j += 8
++        }
++        let payload = String(decoding: bytes, as: UTF8.self)
++        guard let first = payload.split(separator: ".").first, let index = Int(first), index >= 0, index < self.gifts.count else {
++            self.show("Подарок не найден. Скопируй сообщение целиком.")
++            return
++        }
++        if self.markUsed("gift." + payload) {
++            self.inventory = self.inventory + [index]
++            self.show("Получено: " + self.gifts[index].0)
++        } else {
++            self.show("Этот подарок уже принят")
++        }
++    }
++
++    private func chooseCurrency(_ done: @escaping (String, Int) -> Void) {
++        self.choose("Что начислить?", ["⭐ Звёзды", "💰 Граммы"]) { [weak self] index in
++            self?.ask("Сколько?", "Число") { text in
++                if let amount = Int(text), amount > 0, amount <= 1_000_000 {
++                    done(index == 0 ? "s" : "g", amount)
++                }
++            }
++        }
++    }
++
++    private func choose(_ title: String, _ options: [String], done: @escaping (Int) -> Void) {
++        let alert = UIAlertController(title: title, message: nil, preferredStyle: .alert)
++        for (index, option) in options.enumerated() {
++            alert.addAction(UIAlertAction(title: option, style: .default, handler: { _ in
++                done(index)
++            }))
++        }
++        alert.addAction(UIAlertAction(title: "Отмена", style: .cancel, handler: nil))
++        ModMenu.shared.topController?.present(alert, animated: true, completion: nil)
++    }
++
++    private func ask(_ title: String, _ placeholder: String, done: @escaping (String) -> Void) {
++        let alert = UIAlertController(title: title, message: nil, preferredStyle: .alert)
++        alert.addTextField(configurationHandler: { field in
++            field.placeholder = placeholder
++        })
++        alert.addAction(UIAlertAction(title: "Отмена", style: .cancel, handler: nil))
++        alert.addAction(UIAlertAction(title: "Готово", style: .default, handler: { [weak alert] _ in
++            done(alert?.textFields?.first?.text ?? "")
++        }))
++        ModMenu.shared.topController?.present(alert, animated: true, completion: nil)
++    }
++
++    private func show(_ text: String) {
++        let alert = UIAlertController(title: "Демо-маркет", message: text, preferredStyle: .alert)
++        alert.addAction(UIAlertAction(title: "ОК", style: .cancel, handler: nil))
++        ModMenu.shared.topController?.present(alert, animated: true, completion: nil)
 +    }
 +}

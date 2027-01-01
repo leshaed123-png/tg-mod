@@ -66,6 +66,10 @@ jobs:
           cfg["api_hash"] = os.environ["TG_API_HASH"].strip()
           cfg["premium_iap_product_id"] = ""
           cfg["bundle_id"] = sys.argv[1]
+          # No real iCloud container is registered for our random bundle id, and
+          # Telegram's own CloudKit init hard-crashes when the entitlement doesn't
+          # match a real container (confirmed from a device crash log).
+          cfg["enable_icloud"] = False
           json.dump(cfg, open("build-system/mod-configuration.json", "w"), indent=2)
           PY
 
